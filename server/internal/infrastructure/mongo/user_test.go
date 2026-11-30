@@ -37,7 +37,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 		user1,
 		user2,
 	}
-	oidcServer := mockOIDCServer(map[string]*userInfo{
+	oidcServer := mockOIDCServer(map[string]*idpUserInfo{
 		"eyJ_00002": {Name: "unique_name", Email: "unique@email.test"},
 		"eyJ_00003": {Name: "used_name", Email: "unique@email.test"},
 		"eyJ_00004": {Name: "Unsafe Name", Email: "safe@email.test"},
@@ -207,7 +207,12 @@ func Test_userRepo_FindOrCreate_ExistingUserDoesNotWrite(t *testing.T) {
 	}
 }
 
-func mockOIDCServer(userInfoMap map[string]*userInfo) *httptest.Server {
+type idpUserInfo struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func mockOIDCServer(userInfoMap map[string]*idpUserInfo) *httptest.Server {
 	mux := http.NewServeMux()
 	selfURL := ""
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, req *http.Request) {
