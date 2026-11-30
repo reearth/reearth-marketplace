@@ -138,7 +138,7 @@ func TestPlugin_Create_LookupErrorUploadsNothing(t *testing.T) {
 
 	zipFile, err := os.Open("../../../pkg/plugin/pluginpack/testdata/test.zip")
 	require.NoError(t, err)
-	defer zipFile.Close()
+	defer func() { _ = zipFile.Close() }()
 
 	_, err = p.Create(context.Background(), publisher, zipFile, false)
 	assert.EqualError(t, err, "lookup failed")
