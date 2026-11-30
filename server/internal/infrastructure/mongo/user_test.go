@@ -141,6 +141,29 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 	}
 }
 
+func Test_userRepo_FindOrCreate_RandomNamesDiffer(t *testing.T) {
+	oidcServer := mockOIDCServer(map[string]*idpUserInfo{
+		"eyJ_00001": {Name: "Unsafe Name"},
+		"eyJ_00002": {Name: "Unsafe Name"},
+	})
+	defer oidcServer.Close()
+	ctx := context.Background()
+	connect := mongotest.Connect(t)
+
+	// Separate databases, so the duplicate-name retry cannot make the names differ.
+	first, err := NewUser(mongox.NewClientWithDatabase(connect(t))).FindOrCreate(ctx, repo.AuthInfo{Sub: "000001", Iss: oidcServer.URL, Token: "eyJ_00001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewUser(mongox.NewClientWithDatabase(connect(t))).FindOrCreate(ctx, repo.AuthInfo{Sub: "000002", Iss: oidcServer.URL, Token: "eyJ_00002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Name() == second.Name() {
+		t.Errorf("two first sign-ins got the same name %q", first.Name())
+	}
+}
+
 func Test_userRepo_FindOrCreate_ExistingUserDoesNotWrite(t *testing.T) {
 	connect := mongotest.Connect(t)
 	db := connect(t)
