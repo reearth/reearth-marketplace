@@ -70,11 +70,12 @@ func TestPlugin_PublisherOf(t *testing.T) {
 	assert.Equal(t, rerror.ErrNotFound, err)
 	assert.Nil(t, got)
 
-	_, _ = db.Collection("plugin").InsertOne(ctx, bson.M{
+	_, err = db.Collection("plugin").InsertOne(ctx, bson.M{
 		"id":          pid.String(),
 		"publisherId": uid.String(),
 		"active":      false,
 	})
+	assert.NoError(t, err)
 
 	got, err = r.PublisherOf(ctx, pid)
 	assert.NoError(t, err)
