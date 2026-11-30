@@ -48,11 +48,12 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 		authInfo repo.AuthInfo
 	}
 	tests := []struct {
-		name    string
-		args    args
-		want    string
-		wantNot string
-		wantErr bool
+		name       string
+		args       args
+		want       string
+		wantNot    string
+		wantRandom bool
+		wantErr    bool
 	}{
 		{
 			name: "FoundUser",
@@ -88,7 +89,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 			wantNot: "used_name",
 		},
 		{
-			name: "NewUser/FromEmail",
+			name: "NewUser/UnsafeNameGetsRandom",
 			args: args{
 				authInfo: repo.AuthInfo{
 					Sub:   "000004",
@@ -96,7 +97,8 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 					Token: "eyJ_00004",
 				},
 			},
-			want: "safe",
+			wantNot:    "safe",
+			wantRandom: true,
 		},
 		{
 			name: "NewUser/BothUnsafe",
@@ -107,7 +109,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 					Token: "eyJ_00005",
 				},
 			},
-			wantErr: true,
+			wantRandom: true,
 		},
 	}
 
@@ -132,6 +134,8 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 				t.Errorf("unexpected name: got=%q, wantNot=%q", got.Name(), tt.wantNot)
 			} else if tt.want != "" && got.Name() != tt.want {
 				t.Errorf("unexpected name: got=%q, want=%q", got.Name(), tt.want)
+			} else if tt.wantRandom && (len(got.Name()) != 8 || !user.IsSafeName(got.Name())) {
+				t.Errorf("unexpected name: got=%q, want a random 8-character name", got.Name())
 			}
 		})
 	}
