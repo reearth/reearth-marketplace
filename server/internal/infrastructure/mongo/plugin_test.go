@@ -58,6 +58,29 @@ func TestPlugin_FindByID(t *testing.T) {
 	assert.Equal(t, plugin.New(uid).ID(pid).Active(false).MustBuild(), pl)
 }
 
+func TestPlugin_PublisherOf(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db))
+
+	uid := id.NewUserID()
+	pid := id.MustPluginID("xxxxxx1aaas")
+
+	got, err := r.PublisherOf(ctx, pid)
+	assert.Equal(t, rerror.ErrNotFound, err)
+	assert.Nil(t, got)
+
+	_, _ = db.Collection("plugin").InsertOne(ctx, bson.M{
+		"id":          pid.String(),
+		"publisherId": uid.String(),
+		"active":      false,
+	})
+
+	got, err = r.PublisherOf(ctx, pid)
+	assert.NoError(t, err)
+	assert.Equal(t, &uid, got)
+}
+
 func TestPlugin_FindByIDs(t *testing.T) {
 	ctx := context.Background()
 	db := mongotest.Connect(t)(t)

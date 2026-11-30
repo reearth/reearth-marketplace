@@ -56,10 +56,6 @@ func (r *orderTrackingPluginRepo) PublisherOf(_ context.Context, _ plugin.ID) (*
 	return nil, rerror.ErrNotFound
 }
 
-func (r *orderTrackingPluginRepo) FindByVersion(_ context.Context, _ plugin.ID, _ string) (*plugin.VersionedPlugin, error) {
-	return nil, rerror.ErrNotFound
-}
-
 func (r *orderTrackingPluginRepo) Save(_ context.Context, _ *plugin.Plugin) error {
 	if r.saveCalledWith != nil {
 		r.saveCalledWith(r.tx.began)

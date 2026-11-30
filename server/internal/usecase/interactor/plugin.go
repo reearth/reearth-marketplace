@@ -423,10 +423,19 @@ func (p *Plugin) create(ctx context.Context, publisher *user.User, pkg *pluginpa
 		return nil, err
 	}
 
-	if _, err := p.pluginRepo.FindByVersion(ctx, vp.Plugin().ID(), vp.Version().Version().String()); err == nil {
-		return nil, fmt.Errorf("plugin version already exists")
-	} else if !errors.Is(err, rerror.ErrNotFound) {
+	owner, err := p.pluginRepo.PublisherOf(ctx, vp.Plugin().ID())
+	switch {
+	case errors.Is(err, rerror.ErrNotFound):
+	case err != nil:
 		return nil, err
+	case *owner != publisher.ID():
+		return nil, fmt.Errorf("plugin id already used")
+	default:
+		if _, err := p.pluginRepo.FindByVersion(ctx, vp.Plugin().ID(), vp.Version().Version().String()); err == nil {
+			return nil, fmt.Errorf("plugin version already exists")
+		} else if !errors.Is(err, rerror.ErrNotFound) {
+			return nil, err
+		}
 	}
 
 	if err := p.file.UploadPlugin(ctx, vp.Version().ID(), pkg.Content()); err != nil {
