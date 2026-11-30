@@ -13,6 +13,7 @@ import (
 	"github.com/reearth/reearth-marketplace/server/pkg/id"
 	"github.com/reearth/reearth-marketplace/server/pkg/plugin"
 	"github.com/reearth/reearth-marketplace/server/pkg/user"
+	"github.com/reearth/reearthx/rerror"
 	"github.com/reearth/reearthx/usecasex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,10 @@ func (r *orderTrackingPluginRepo) Create(_ context.Context, _ *plugin.VersionedP
 
 func (r *orderTrackingPluginRepo) FindByID(_ context.Context, _ plugin.ID, _ *id.UserID) (*plugin.Plugin, error) {
 	return r.pl, nil
+}
+
+func (r *orderTrackingPluginRepo) FindByVersion(_ context.Context, _ plugin.ID, _ string) (*plugin.VersionedPlugin, error) {
+	return nil, rerror.ErrNotFound
 }
 
 func (r *orderTrackingPluginRepo) Save(_ context.Context, _ *plugin.Plugin) error {

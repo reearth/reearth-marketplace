@@ -19,6 +19,7 @@ import (
 	"github.com/reearth/reearth-marketplace/server/pkg/plugin/repourl"
 	"github.com/reearth/reearth-marketplace/server/pkg/user"
 	"github.com/reearth/reearthx/log"
+	"github.com/reearth/reearthx/rerror"
 	"github.com/reearth/reearthx/usecasex"
 	"github.com/reearth/reearthx/util"
 )
@@ -419,6 +420,12 @@ func (p *Plugin) create(ctx context.Context, publisher *user.User, pkg *pluginpa
 
 	vp, err := pluginpack.ToPlugin(ctx, pkg, publisher.ID(), core)
 	if err != nil {
+		return nil, err
+	}
+
+	if _, err := p.pluginRepo.FindByVersion(ctx, vp.Plugin().ID(), vp.Version().Version().String()); err == nil {
+		return nil, fmt.Errorf("plugin version already exists")
+	} else if !errors.Is(err, rerror.ErrNotFound) {
 		return nil, err
 	}
 
