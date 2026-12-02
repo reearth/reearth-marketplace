@@ -80,6 +80,25 @@ func (r *pluginRepo) FindByVersion(ctx context.Context, id plugin.ID, version st
 		Build()
 }
 
+func (r *pluginRepo) PublisherOf(ctx context.Context, pid plugin.ID) (*id.UserID, error) {
+	var doc mongodoc.PluginDocument
+	err := r.pluginClient().Client().FindOne(ctx,
+		bson.M{"id": pid.String()},
+		options.FindOne().SetProjection(bson.M{"publisherId": 1}),
+	).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, rerror.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find plugin publisher: %w", err)
+	}
+	uid, err := id.UserIDFrom(doc.PublisherID)
+	if err != nil {
+		return nil, fmt.Errorf("parse plugin publisher: %w", err)
+	}
+	return &uid, nil
+}
+
 func (r *pluginRepo) SaveVersion(ctx context.Context, v *plugin.Version) error {
 	if err := r.pluginVersionClient().SaveOne(ctx, v.ID().String(), mongodoc.NewVersion(v)); err != nil {
 		return err

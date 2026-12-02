@@ -14,6 +14,7 @@ type Plugin interface {
 	FindByID(ctx context.Context, id plugin.ID, user *id.UserID) (*plugin.Plugin, error)
 	FindByIDs(ctx context.Context, ids []plugin.ID, user *id.UserID) ([]*plugin.Plugin, error)
 	FindByVersion(ctx context.Context, id plugin.ID, version string) (*plugin.VersionedPlugin, error)
+	PublisherOf(ctx context.Context, id plugin.ID) (*id.UserID, error)
 	SaveVersion(ctx context.Context, v *plugin.Version) error
 	Save(ctx context.Context, p *plugin.Plugin) error
 	IncrementDownloads(ctx context.Context, pid plugin.ID, vid plugin.VersionID) error
