@@ -1,0 +1,22 @@
+{
+  "GET /api/ping": "public",
+  "GET /api/plugins/:id/:version": "m2m",
+  "Mutation.createOrganization": "signed-in",
+  "Mutation.createPlugin": "signed-in",
+  "Mutation.deleteOrganization": "not-implemented",
+  "Mutation.deletePlugin": "not-implemented",
+  "Mutation.deleteVersion": "not-implemented",
+  "Mutation.likePlugin": "signed-in",
+  "Mutation.parsePlugin": "signed-in",
+  "Mutation.unlikePlugin": "signed-in",
+  "Mutation.updateMe": "signed-in",
+  "Mutation.updateOrganization": "not-implemented",
+  "Mutation.updatePlugin": "owner",
+  "Mutation.updateVersion": "owner",
+  "POST /api/graphql": "public",
+  "POST /api/plugins/:id/:version/download": "m2m",
+  "Query.me": "caller-only",
+  "Query.node": "public-filtered",
+  "Query.nodes": "public-filtered",
+  "Query.plugins": "public-filtered"
+}

@@ -5,13 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/reearth/reearth-marketplace/server/internal/usecase/repo"
 	"github.com/reearth/reearth-marketplace/server/pkg/user"
 	"github.com/reearth/reearthx/mongox"
 	"github.com/reearth/reearthx/mongox/mongotest"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/event"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 func Test_userRepo_FindOrCreate(t *testing.T) {
@@ -31,7 +37,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 		user1,
 		user2,
 	}
-	oidcServer := mockOIDCServer(map[string]*userInfo{
+	oidcServer := mockOIDCServer(map[string]*idpUserInfo{
 		"eyJ_00002": {Name: "unique_name", Email: "unique@email.test"},
 		"eyJ_00003": {Name: "used_name", Email: "unique@email.test"},
 		"eyJ_00004": {Name: "Unsafe Name", Email: "safe@email.test"},
@@ -42,11 +48,12 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 		authInfo repo.AuthInfo
 	}
 	tests := []struct {
-		name    string
-		args    args
-		want    string
-		wantNot string
-		wantErr bool
+		name       string
+		args       args
+		want       string
+		wantNot    string
+		wantRandom bool
+		wantErr    bool
 	}{
 		{
 			name: "FoundUser",
@@ -82,7 +89,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 			wantNot: "used_name",
 		},
 		{
-			name: "NewUser/FromEmail",
+			name: "NewUser/UnsafeNameGetsRandom",
 			args: args{
 				authInfo: repo.AuthInfo{
 					Sub:   "000004",
@@ -90,7 +97,8 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 					Token: "eyJ_00004",
 				},
 			},
-			want: "safe",
+			wantNot:    "safe",
+			wantRandom: true,
 		},
 		{
 			name: "NewUser/BothUnsafe",
@@ -101,7 +109,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 					Token: "eyJ_00005",
 				},
 			},
-			wantErr: true,
+			wantRandom: true,
 		},
 	}
 
@@ -126,12 +134,108 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 				t.Errorf("unexpected name: got=%q, wantNot=%q", got.Name(), tt.wantNot)
 			} else if tt.want != "" && got.Name() != tt.want {
 				t.Errorf("unexpected name: got=%q, want=%q", got.Name(), tt.want)
+			} else if tt.wantRandom && (len(got.Name()) != 8 || !user.IsSafeName(got.Name())) {
+				t.Errorf("unexpected name: got=%q, want a random 8-character name", got.Name())
 			}
 		})
 	}
 }
 
-func mockOIDCServer(userInfoMap map[string]*userInfo) *httptest.Server {
+func Test_userRepo_FindOrCreate_RandomNamesDiffer(t *testing.T) {
+	oidcServer := mockOIDCServer(map[string]*idpUserInfo{
+		"eyJ_00001": {Name: "Unsafe Name"},
+		"eyJ_00002": {Name: "Unsafe Name"},
+	})
+	defer oidcServer.Close()
+	ctx := context.Background()
+	connect := mongotest.Connect(t)
+
+	// Separate databases, so the duplicate-name retry cannot make the names differ.
+	first, err := NewUser(mongox.NewClientWithDatabase(connect(t))).FindOrCreate(ctx, repo.AuthInfo{Sub: "000001", Iss: oidcServer.URL, Token: "eyJ_00001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewUser(mongox.NewClientWithDatabase(connect(t))).FindOrCreate(ctx, repo.AuthInfo{Sub: "000002", Iss: oidcServer.URL, Token: "eyJ_00002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Name() == second.Name() {
+		t.Errorf("two first sign-ins got the same name %q", first.Name())
+	}
+}
+
+func Test_userRepo_FindOrCreate_ExistingUserDoesNotWrite(t *testing.T) {
+	connect := mongotest.Connect(t)
+	db := connect(t)
+	ctx := context.Background()
+
+	existing, _ := user.New().
+		NewID().
+		Name("used_name").
+		Auth(user.AuthFromOIDCSub("000001")).
+		Build()
+	if err := NewUser(mongox.NewClientWithDatabase(db)).Save(ctx, existing); err != nil {
+		t.Fatal("load init data: ", err)
+	}
+
+	// build a repo on a separate client that records every command it sends
+	var mu sync.Mutex
+	var commands []string
+	monitored, err := mongo.Connect(ctx, options.Client().
+		ApplyURI(os.Getenv(mongotest.Env)).
+		SetMonitor(&event.CommandMonitor{
+			Started: func(_ context.Context, e *event.CommandStartedEvent) {
+				mu.Lock()
+				defer mu.Unlock()
+				commands = append(commands, e.CommandName)
+			},
+		}))
+	if err != nil {
+		t.Fatal("connect: ", err)
+	}
+	t.Cleanup(func() { _ = monitored.Disconnect(ctx) })
+	u := NewUser(mongox.NewClientWithDatabase(monitored.Database(db.Name())))
+
+	mu.Lock()
+	commands = nil
+	mu.Unlock()
+
+	// the issuer is unreachable, so any userinfo lookup would fail
+	got, err := u.FindOrCreate(ctx, repo.AuthInfo{
+		Sub:   "000001",
+		Iss:   "http://127.0.0.1:1",
+		Token: "eyJ_00001",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.ID() != existing.ID() || got.Name() != "used_name" {
+		t.Errorf("unexpected user: got=%v/%q", got.ID(), got.Name())
+	}
+
+	mu.Lock()
+	for _, c := range commands {
+		if c == "findAndModify" || c == "update" || c == "insert" || c == "delete" {
+			t.Errorf("unexpected write command: %s (all: %v)", c, commands)
+		}
+	}
+	mu.Unlock()
+
+	n, err := db.Collection("user").CountDocuments(ctx, bson.M{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("unexpected document count: got=%d, want=1", n)
+	}
+}
+
+type idpUserInfo struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func mockOIDCServer(userInfoMap map[string]*idpUserInfo) *httptest.Server {
 	mux := http.NewServeMux()
 	selfURL := ""
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, req *http.Request) {
