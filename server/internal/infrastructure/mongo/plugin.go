@@ -17,6 +17,7 @@ import (
 	"github.com/reearth/reearth-marketplace/server/internal/usecase/repo"
 	"github.com/reearth/reearth-marketplace/server/pkg/id"
 	"github.com/reearth/reearth-marketplace/server/pkg/plugin"
+	"github.com/reearth/reearthx/log"
 	"github.com/reearth/reearthx/mongox"
 	"github.com/reearth/reearthx/rerror"
 	"github.com/reearth/reearthx/usecasex"
@@ -146,7 +147,7 @@ func (r *pluginRepo) init() {
 	initIndexes(
 		context.Background(),
 		r.pluginClient(),
-		[]string{"publisherId", "publishedAt", "downloads"},
+		[]string{"publisherId", "publishedAt", "downloads", "active", "type", "tags", "name", "createdAt"},
 		[]string{"id"},
 	)
 	initIndexes(
@@ -287,6 +288,15 @@ func (r *pluginRepo) Save(ctx context.Context, p *plugin.Plugin) error {
 	return r.pluginClient().SaveOne(ctx, pluginDoc.ID, pluginDoc)
 }
 
+// maxLikedIDsForFilter bounds the like-lookup that backs the liked-plugin search
+// filter, so its memory use and the $in clause it builds stay bounded even for
+// an account with an unusually large number of likes, instead of scaling with
+// that account's entire lifetime like count. Past the cap only the newest likes
+// are kept, so the filter silently drops the oldest ones. Likes are unique per
+// user and plugin, so the cap can only be reached once the catalog itself has
+// more plugins than this.
+var maxLikedIDsForFilter int64 = 10000
+
 func (r *pluginRepo) Search(ctx context.Context, user *id.UserID, param *interfaces.SearchPluginParam) ([]*plugin.VersionedPlugin, *usecasex.PageInfo, error) {
 	var conditions []bson.M
 	conditions = append(conditions, bson.M{
@@ -321,10 +331,17 @@ func (r *pluginRepo) Search(ctx context.Context, user *id.UserID, param *interfa
 	}
 	if param.Liked != nil && user != nil {
 		var c mongox.SliceConsumer[mongodoc.PluginLikeDocument]
-		if err := r.pluginLikeClient().Find(ctx, bson.M{"userId": user.String()}, &c); err != nil {
+		likeFindOption := options.Find().
+			SetProjection(bson.M{"pluginId": 1, "_id": 0}).
+			SetSort(bson.D{{Key: "_id", Value: -1}}).
+			SetLimit(maxLikedIDsForFilter)
+		if err := r.pluginLikeClient().Find(ctx, bson.M{"userId": user.String()}, &c, likeFindOption); err != nil {
 			if !errors.Is(err, rerror.ErrNotFound) && !errors.Is(err, io.EOF) {
 				return nil, nil, err
 			}
+		}
+		if int64(len(c.Result)) >= maxLikedIDsForFilter {
+			log.Warnfc(ctx, "mongo: liked filter for user %s hit the cap of %d likes; older likes are excluded", user.String(), maxLikedIDsForFilter)
 		}
 		likedPluginIDs := lo.Map(c.Result, func(x mongodoc.PluginLikeDocument, _ int) string { return x.PluginID })
 		conditions = append(conditions, bson.M{
@@ -342,21 +359,26 @@ func (r *pluginRepo) Search(ctx context.Context, user *id.UserID, param *interfa
 		return nil, nil, err
 	}
 	findOption := options.Find().SetSort(sort.SortOption())
-	limit := 0
-	if param.First != nil {
-		limit = *param.First
-		findOption.SetLimit(int64(limit) + 1)
-		if param.After != nil {
-			if sc, err := decodeSearchCursor(sort.Key, *param.After); err == nil {
-				conditions = append(conditions, sort.AfterCondition(sc))
-			}
-		}
-	} else if param.Last != nil {
-		limit = *param.Last
-		findOption.SetLimit(int64(limit) + 1)
+	backward := param.Last != nil && param.First == nil
+	requested := param.First
+	if backward {
+		requested = param.Last
+	}
+	limit, err := clampPageSize(requested)
+	if err != nil {
+		return nil, nil, err
+	}
+	findOption.SetLimit(int64(limit) + 1)
+	if backward {
 		if param.Before != nil {
 			if sc, err := decodeSearchCursor(sort.Key, *param.Before); err == nil {
 				conditions = append(conditions, sort.BeforeCondition(sc))
+			}
+		}
+	} else {
+		if param.After != nil {
+			if sc, err := decodeSearchCursor(sort.Key, *param.After); err == nil {
+				conditions = append(conditions, sort.AfterCondition(sc))
 			}
 		}
 	}
@@ -394,7 +416,7 @@ func (r *pluginRepo) Search(ctx context.Context, user *id.UserID, param *interfa
 	hasNextPage := false
 	hasPreviousPage := false
 	if len(ps) > limit {
-		if param.First != nil {
+		if !backward {
 			hasNextPage = true
 		}
 		if param.Last != nil {
@@ -500,21 +522,26 @@ func (r *pluginRepo) List(ctx context.Context, uid id.UserID, param *interfaces.
 		return nil, nil, err
 	}
 	findOption := options.Find().SetSort(sort.SortOption())
-	limit := 0
-	if param.First != nil {
-		limit = *param.First
-		findOption.SetLimit(int64(limit) + 1)
-		if param.After != nil {
-			if sc, err := decodeSearchCursor(sort.Key, *param.After); err == nil {
-				conditions = append(conditions, sort.AfterCondition(sc))
-			}
-		}
-	} else if param.Last != nil {
-		limit = *param.Last
-		findOption.SetLimit(int64(limit) + 1)
+	backward := param.Last != nil && param.First == nil
+	requested := param.First
+	if backward {
+		requested = param.Last
+	}
+	limit, err := clampPageSize(requested)
+	if err != nil {
+		return nil, nil, err
+	}
+	findOption.SetLimit(int64(limit) + 1)
+	if backward {
 		if param.Before != nil {
 			if sc, err := decodeSearchCursor(sort.Key, *param.Before); err == nil {
 				conditions = append(conditions, sort.BeforeCondition(sc))
+			}
+		}
+	} else {
+		if param.After != nil {
+			if sc, err := decodeSearchCursor(sort.Key, *param.After); err == nil {
+				conditions = append(conditions, sort.AfterCondition(sc))
 			}
 		}
 	}
@@ -552,7 +579,7 @@ func (r *pluginRepo) List(ctx context.Context, uid id.UserID, param *interfaces.
 	hasNextPage := false
 	hasPreviousPage := false
 	if len(ps) > limit {
-		if param.First != nil {
+		if !backward {
 			hasNextPage = true
 		}
 		if param.Last != nil {
@@ -613,6 +640,29 @@ func (c *searchCursor) Encode() (string, error) {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(b), nil
+}
+
+// maxPageSize bounds how many documents a single Search/List page can request,
+// regardless of what the caller asks for. defaultPageSize applies when neither
+// first nor last is given at all, since Find with no limit set otherwise
+// returns the entire matching collection. A page size of 0 returns an empty
+// page, and a negative one is rejected.
+const (
+	maxPageSize     = 100
+	defaultPageSize = 20
+)
+
+func clampPageSize(requested *int) (int, error) {
+	if requested == nil {
+		return defaultPageSize, nil
+	}
+	if *requested < 0 {
+		return 0, interfaces.ErrInvalidPageSize
+	}
+	if *requested > maxPageSize {
+		return maxPageSize, nil
+	}
+	return *requested, nil
 }
 
 func toFilter(conditions []bson.M) bson.M {
