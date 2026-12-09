@@ -14,6 +14,7 @@ import (
 	"github.com/reearth/reearthx/mongox"
 	"github.com/reearth/reearthx/mongox/mongotest"
 	"github.com/reearth/reearthx/rerror"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -57,6 +58,30 @@ func TestPlugin_FindByID(t *testing.T) {
 	pl, err = r.FindByID(ctx, pid, uid.Ref())
 	assert.NoError(t, err)
 	assert.Equal(t, plugin.New(uid).ID(pid).Active(false).MustBuild(), pl)
+}
+
+func TestPlugin_PublisherOf(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db))
+
+	uid := id.NewUserID()
+	pid := id.MustPluginID("xxxxxx1aaas")
+
+	got, err := r.PublisherOf(ctx, pid)
+	assert.Equal(t, rerror.ErrNotFound, err)
+	assert.Nil(t, got)
+
+	_, err = db.Collection("plugin").InsertOne(ctx, bson.M{
+		"id":          pid.String(),
+		"publisherId": uid.String(),
+		"active":      false,
+	})
+	assert.NoError(t, err)
+
+	got, err = r.PublisherOf(ctx, pid)
+	assert.NoError(t, err)
+	assert.Equal(t, &uid, got)
 }
 
 func TestPlugin_FindByIDs(t *testing.T) {
@@ -402,6 +427,137 @@ func TestCorePlugin_FindByID(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, plugin.New(uid).ID(pid).Active(true).Core(true).MustBuild(), pl)
 
+}
+
+func TestPluginRepo_IncrementDownloads(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	uid := user.NewID()
+	version, err := plugin.NewPartialVersion().Version("0.0.1").Build()
+	assert.NoError(t, err)
+	pl := plugin.New(uid).NewID("test-plugin").Active(true).Downloads(5).LatestVersion(version).MustBuild()
+	vp, err := plugin.Versioned(pl).Build()
+	assert.NoError(t, err)
+	assert.NoError(t, r.Create(ctx, vp))
+
+	assert.NoError(t, r.IncrementDownloads(ctx, vp.Plugin().ID(), vp.Version().ID()))
+
+	gotPlugin, err := r.FindByID(ctx, vp.Plugin().ID(), nil)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(6), gotPlugin.Downloads())
+
+	gotVersioned, err := r.FindByVersion(ctx, vp.Plugin().ID(), "0.0.1")
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1), gotVersioned.Version().Downloads())
+}
+
+func TestPluginRepo_IncrementDownloads_NotFound(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	uid := user.NewID()
+	version, err := plugin.NewPartialVersion().Version("0.0.1").Build()
+	assert.NoError(t, err)
+	pl := plugin.New(uid).NewID("test-plugin").Active(true).Downloads(5).LatestVersion(version).MustBuild()
+	vp, err := plugin.Versioned(pl).Build()
+	assert.NoError(t, err)
+	assert.NoError(t, r.Create(ctx, vp))
+
+	// a missing version returns not found and leaves the plugin counter untouched
+	missingVID, err := id.NewVersionID(vp.Plugin().ID(), "9.9.9")
+	assert.NoError(t, err)
+	assert.ErrorIs(t, r.IncrementDownloads(ctx, vp.Plugin().ID(), missingVID), rerror.ErrNotFound)
+	got, err := r.FindByID(ctx, vp.Plugin().ID(), nil)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(5), got.Downloads())
+
+	// a missing plugin returns not found
+	assert.ErrorIs(t, r.IncrementDownloads(ctx, id.MustPluginID("missing-plugin"), vp.Version().ID()), rerror.ErrNotFound)
+}
+
+// TestPluginRepo_Search_LikedFilterCapsLikeLookup is a regression test for SCA-07: the liked
+// filter loaded every like document for a user into memory with no limit or projection, so
+// memory use and the $in clause it built scaled with a user's entire lifetime like count. This
+// lowers maxLikedIDsForFilter for the duration of the test to confirm the cap is actually
+// applied by the query rather than just declared.
+func TestPluginRepo_Search_LikedFilterCapsLikeLookup(t *testing.T) {
+	original := maxLikedIDsForFilter
+	maxLikedIDsForFilter = 3
+	defer func() { maxLikedIDsForFilter = original }()
+
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	uid := id.NewUserID()
+	const likedCount = 5
+	pluginIDs := make([]any, likedCount)
+	likeDocs := make([]any, likedCount)
+	for i := 0; i < likedCount; i++ {
+		pid := fmt.Sprintf("liked-plugin-%d", i)
+		pluginIDs[i] = bson.M{
+			"id":          pid,
+			"publisherId": uid.String(),
+			"active":      true,
+			"createdAt":   time.Now().Add(time.Duration(i) * time.Second),
+		}
+		likeDocs[i] = bson.M{
+			"userId":   uid.String(),
+			"pluginId": pid,
+		}
+	}
+	_, err := r.pluginClient().Client().InsertMany(ctx, pluginIDs)
+	assert.NoError(t, err)
+	_, err = r.pluginLikeClient().Client().InsertMany(ctx, likeDocs)
+	assert.NoError(t, err)
+
+	liked := true
+	first := 100
+	ps, pageInfo, err := r.Search(ctx, uid.Ref(), &interfaces.SearchPluginParam{
+		Liked: &liked,
+		First: &first,
+		Sort:  "CREATEDAT_DESC",
+	})
+	assert.NoError(t, err)
+	assert.LessOrEqual(t, pageInfo.TotalCount, int64(maxLikedIDsForFilter),
+		"the liked filter must not consider more likes than the cap allows")
+
+	// The likes were inserted in order, so the newest three are liked-plugin-2..4.
+	gotIDs := lo.Map(ps, func(p *plugin.VersionedPlugin, _ int) string { return p.Plugin().ID().String() })
+	assert.Equal(t, []string{"liked-plugin-4", "liked-plugin-3", "liked-plugin-2"}, gotIDs,
+		"truncation must keep the newest likes, not an arbitrary subset")
+}
+
+// TestPluginRepo_Init_CreatesSearchIndexes is a regression test for SCA-05: active, type,
+// tags, name, and createdAt had no supporting index, so the base "active: true" filter and
+// the default createdAt sort forced a collection scan on every search regardless of keyword.
+func TestPluginRepo_Init_CreatesSearchIndexes(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	cur, err := r.pluginClient().Client().Indexes().List(ctx)
+	assert.NoError(t, err)
+	var indexes []bson.M
+	assert.NoError(t, cur.All(ctx, &indexes))
+
+	indexedFields := map[string]bool{}
+	for _, idx := range indexes {
+		key, ok := idx["key"].(bson.M)
+		if !ok {
+			continue
+		}
+		for field := range key {
+			indexedFields[field] = true
+		}
+	}
+
+	for _, field := range []string{"active", "type", "tags", "name", "createdAt"} {
+		assert.True(t, indexedFields[field], "expected an index on %q", field)
+	}
 }
 
 func TestClampPageSize(t *testing.T) {

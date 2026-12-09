@@ -17,6 +17,7 @@ import (
 	"github.com/reearth/reearth-marketplace/server/internal/usecase/repo"
 	"github.com/reearth/reearth-marketplace/server/pkg/id"
 	"github.com/reearth/reearth-marketplace/server/pkg/plugin"
+	"github.com/reearth/reearthx/log"
 	"github.com/reearth/reearthx/mongox"
 	"github.com/reearth/reearthx/rerror"
 	"github.com/reearth/reearthx/usecasex"
@@ -80,9 +81,58 @@ func (r *pluginRepo) FindByVersion(ctx context.Context, id plugin.ID, version st
 		Build()
 }
 
+func (r *pluginRepo) PublisherOf(ctx context.Context, pid plugin.ID) (*id.UserID, error) {
+	var doc mongodoc.PluginDocument
+	err := r.pluginClient().Client().FindOne(ctx,
+		bson.M{"id": pid.String()},
+		options.FindOne().SetProjection(bson.M{"publisherId": 1}),
+	).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, rerror.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find plugin publisher: %w", err)
+	}
+	uid, err := id.UserIDFrom(doc.PublisherID)
+	if err != nil {
+		return nil, fmt.Errorf("parse plugin publisher: %w", err)
+	}
+	return &uid, nil
+}
+
 func (r *pluginRepo) SaveVersion(ctx context.Context, v *plugin.Version) error {
 	if err := r.pluginVersionClient().SaveOne(ctx, v.ID().String(), mongodoc.NewVersion(v)); err != nil {
 		return err
+	}
+	return nil
+}
+
+// IncrementDownloads bumps the version and plugin download counters with two
+// single-document $inc updates. They are deliberately not wrapped in a
+// transaction, since concurrent $inc on the same document inside transactions
+// raises WriteConflict. If the second update fails, the two totals can differ
+// by one. The version is updated first so a missing version fails before the
+// plugin counter changes.
+func (r *pluginRepo) IncrementDownloads(ctx context.Context, pid plugin.ID, vid plugin.VersionID) error {
+	res, err := r.pluginVersionClient().Client().UpdateOne(ctx,
+		bson.M{"id": vid.String()},
+		bson.M{"$inc": bson.M{"downloads": 1}},
+	)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return rerror.ErrNotFound
+	}
+	res, err = r.pluginClient().Client().UpdateOne(ctx,
+		bson.M{"id": pid.String()},
+		bson.M{"$inc": bson.M{"downloads": 1}},
+	)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return rerror.ErrNotFound
 	}
 	return nil
 }
@@ -97,7 +147,7 @@ func (r *pluginRepo) init() {
 	initIndexes(
 		context.Background(),
 		r.pluginClient(),
-		[]string{"publisherId", "publishedAt", "downloads"},
+		[]string{"publisherId", "publishedAt", "downloads", "active", "type", "tags", "name", "createdAt"},
 		[]string{"id"},
 	)
 	initIndexes(
@@ -238,6 +288,15 @@ func (r *pluginRepo) Save(ctx context.Context, p *plugin.Plugin) error {
 	return r.pluginClient().SaveOne(ctx, pluginDoc.ID, pluginDoc)
 }
 
+// maxLikedIDsForFilter bounds the like-lookup that backs the liked-plugin search
+// filter, so its memory use and the $in clause it builds stay bounded even for
+// an account with an unusually large number of likes, instead of scaling with
+// that account's entire lifetime like count. Past the cap only the newest likes
+// are kept, so the filter silently drops the oldest ones. Likes are unique per
+// user and plugin, so the cap can only be reached once the catalog itself has
+// more plugins than this.
+var maxLikedIDsForFilter int64 = 10000
+
 func (r *pluginRepo) Search(ctx context.Context, user *id.UserID, param *interfaces.SearchPluginParam) ([]*plugin.VersionedPlugin, *usecasex.PageInfo, error) {
 	var conditions []bson.M
 	conditions = append(conditions, bson.M{
@@ -272,10 +331,17 @@ func (r *pluginRepo) Search(ctx context.Context, user *id.UserID, param *interfa
 	}
 	if param.Liked != nil && user != nil {
 		var c mongox.SliceConsumer[mongodoc.PluginLikeDocument]
-		if err := r.pluginLikeClient().Find(ctx, bson.M{"userId": user.String()}, &c); err != nil {
+		likeFindOption := options.Find().
+			SetProjection(bson.M{"pluginId": 1, "_id": 0}).
+			SetSort(bson.D{{Key: "_id", Value: -1}}).
+			SetLimit(maxLikedIDsForFilter)
+		if err := r.pluginLikeClient().Find(ctx, bson.M{"userId": user.String()}, &c, likeFindOption); err != nil {
 			if !errors.Is(err, rerror.ErrNotFound) && !errors.Is(err, io.EOF) {
 				return nil, nil, err
 			}
+		}
+		if int64(len(c.Result)) >= maxLikedIDsForFilter {
+			log.Warnfc(ctx, "mongo: liked filter for user %s hit the cap of %d likes; older likes are excluded", user.String(), maxLikedIDsForFilter)
 		}
 		likedPluginIDs := lo.Map(c.Result, func(x mongodoc.PluginLikeDocument, _ int) string { return x.PluginID })
 		conditions = append(conditions, bson.M{
