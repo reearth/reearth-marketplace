@@ -37,7 +37,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 		user1,
 		user2,
 	}
-	oidcServer := mockOIDCServer(map[string]*userInfo{
+	oidcServer := mockOIDCServer(map[string]*idpUserInfo{
 		"eyJ_00002": {Name: "unique_name", Email: "unique@email.test"},
 		"eyJ_00003": {Name: "used_name", Email: "unique@email.test"},
 		"eyJ_00004": {Name: "Unsafe Name", Email: "safe@email.test"},
@@ -48,11 +48,12 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 		authInfo repo.AuthInfo
 	}
 	tests := []struct {
-		name    string
-		args    args
-		want    string
-		wantNot string
-		wantErr bool
+		name       string
+		args       args
+		want       string
+		wantNot    string
+		wantRandom bool
+		wantErr    bool
 	}{
 		{
 			name: "FoundUser",
@@ -88,7 +89,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 			wantNot: "used_name",
 		},
 		{
-			name: "NewUser/FromEmail",
+			name: "NewUser/UnsafeNameGetsRandom",
 			args: args{
 				authInfo: repo.AuthInfo{
 					Sub:   "000004",
@@ -96,7 +97,8 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 					Token: "eyJ_00004",
 				},
 			},
-			want: "safe",
+			wantNot:    "safe",
+			wantRandom: true,
 		},
 		{
 			name: "NewUser/BothUnsafe",
@@ -107,7 +109,7 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 					Token: "eyJ_00005",
 				},
 			},
-			wantErr: true,
+			wantRandom: true,
 		},
 	}
 
@@ -132,8 +134,33 @@ func Test_userRepo_FindOrCreate(t *testing.T) {
 				t.Errorf("unexpected name: got=%q, wantNot=%q", got.Name(), tt.wantNot)
 			} else if tt.want != "" && got.Name() != tt.want {
 				t.Errorf("unexpected name: got=%q, want=%q", got.Name(), tt.want)
+			} else if tt.wantRandom && (len(got.Name()) != 8 || !user.IsSafeName(got.Name())) {
+				t.Errorf("unexpected name: got=%q, want a random 8-character name", got.Name())
 			}
 		})
+	}
+}
+
+func Test_userRepo_FindOrCreate_RandomNamesDiffer(t *testing.T) {
+	oidcServer := mockOIDCServer(map[string]*idpUserInfo{
+		"eyJ_00001": {Name: "Unsafe Name"},
+		"eyJ_00002": {Name: "Unsafe Name"},
+	})
+	defer oidcServer.Close()
+	ctx := context.Background()
+	connect := mongotest.Connect(t)
+
+	// Separate databases, so the duplicate-name retry cannot make the names differ.
+	first, err := NewUser(mongox.NewClientWithDatabase(connect(t))).FindOrCreate(ctx, repo.AuthInfo{Sub: "000001", Iss: oidcServer.URL, Token: "eyJ_00001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewUser(mongox.NewClientWithDatabase(connect(t))).FindOrCreate(ctx, repo.AuthInfo{Sub: "000002", Iss: oidcServer.URL, Token: "eyJ_00002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Name() == second.Name() {
+		t.Errorf("two first sign-ins got the same name %q", first.Name())
 	}
 }
 
@@ -203,7 +230,12 @@ func Test_userRepo_FindOrCreate_ExistingUserDoesNotWrite(t *testing.T) {
 	}
 }
 
-func mockOIDCServer(userInfoMap map[string]*userInfo) *httptest.Server {
+type idpUserInfo struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func mockOIDCServer(userInfoMap map[string]*idpUserInfo) *httptest.Server {
 	mux := http.NewServeMux()
 	selfURL := ""
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, req *http.Request) {

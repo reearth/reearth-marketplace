@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/reearth/reearth-marketplace/server/internal/infrastructure/mongo/mongodoc"
@@ -158,12 +157,7 @@ func makeInitialUserName(ctx context.Context, authInfo repo.AuthInfo) (string, e
 	if user.IsSafeName(ui.Name) {
 		return ui.Name, nil
 	}
-	// fallback: use local-part of email as user name
-	userName, _, _ := strings.Cut(ui.Email, "@")
-	if user.IsSafeName(userName) {
-		return userName, nil
-	}
-	return "", fmt.Errorf("cannot make valid initial user name")
+	return user.RandomName(rand.Reader, 8)
 }
 
 func resolveUserInfoEndpoint(ctx context.Context, iss string) (string, error) {
@@ -190,8 +184,7 @@ func resolveUserInfoEndpoint(ctx context.Context, iss string) (string, error) {
 }
 
 type userInfo struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	Name string `json:"name"`
 }
 
 func fetchUserInfo(ctx context.Context, userInfoEndpoint string, token string) (*userInfo, error) {

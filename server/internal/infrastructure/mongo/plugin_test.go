@@ -2,6 +2,7 @@ package mongo
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/reearth/reearthx/mongox"
 	"github.com/reearth/reearthx/mongox/mongotest"
 	"github.com/reearth/reearthx/rerror"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -56,6 +58,30 @@ func TestPlugin_FindByID(t *testing.T) {
 	pl, err = r.FindByID(ctx, pid, uid.Ref())
 	assert.NoError(t, err)
 	assert.Equal(t, plugin.New(uid).ID(pid).Active(false).MustBuild(), pl)
+}
+
+func TestPlugin_PublisherOf(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db))
+
+	uid := id.NewUserID()
+	pid := id.MustPluginID("xxxxxx1aaas")
+
+	got, err := r.PublisherOf(ctx, pid)
+	assert.Equal(t, rerror.ErrNotFound, err)
+	assert.Nil(t, got)
+
+	_, err = db.Collection("plugin").InsertOne(ctx, bson.M{
+		"id":          pid.String(),
+		"publisherId": uid.String(),
+		"active":      false,
+	})
+	assert.NoError(t, err)
+
+	got, err = r.PublisherOf(ctx, pid)
+	assert.NoError(t, err)
+	assert.Equal(t, &uid, got)
 }
 
 func TestPlugin_FindByIDs(t *testing.T) {
@@ -450,4 +476,168 @@ func TestPluginRepo_IncrementDownloads_NotFound(t *testing.T) {
 
 	// a missing plugin returns not found
 	assert.ErrorIs(t, r.IncrementDownloads(ctx, id.MustPluginID("missing-plugin"), vp.Version().ID()), rerror.ErrNotFound)
+}
+
+// TestPluginRepo_Search_LikedFilterCapsLikeLookup is a regression test for SCA-07: the liked
+// filter loaded every like document for a user into memory with no limit or projection, so
+// memory use and the $in clause it built scaled with a user's entire lifetime like count. This
+// lowers maxLikedIDsForFilter for the duration of the test to confirm the cap is actually
+// applied by the query rather than just declared.
+func TestPluginRepo_Search_LikedFilterCapsLikeLookup(t *testing.T) {
+	original := maxLikedIDsForFilter
+	maxLikedIDsForFilter = 3
+	defer func() { maxLikedIDsForFilter = original }()
+
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	uid := id.NewUserID()
+	const likedCount = 5
+	pluginIDs := make([]any, likedCount)
+	likeDocs := make([]any, likedCount)
+	for i := 0; i < likedCount; i++ {
+		pid := fmt.Sprintf("liked-plugin-%d", i)
+		pluginIDs[i] = bson.M{
+			"id":          pid,
+			"publisherId": uid.String(),
+			"active":      true,
+			"createdAt":   time.Now().Add(time.Duration(i) * time.Second),
+		}
+		likeDocs[i] = bson.M{
+			"userId":   uid.String(),
+			"pluginId": pid,
+		}
+	}
+	_, err := r.pluginClient().Client().InsertMany(ctx, pluginIDs)
+	assert.NoError(t, err)
+	_, err = r.pluginLikeClient().Client().InsertMany(ctx, likeDocs)
+	assert.NoError(t, err)
+
+	liked := true
+	first := 100
+	ps, pageInfo, err := r.Search(ctx, uid.Ref(), &interfaces.SearchPluginParam{
+		Liked: &liked,
+		First: &first,
+		Sort:  "CREATEDAT_DESC",
+	})
+	assert.NoError(t, err)
+	assert.LessOrEqual(t, pageInfo.TotalCount, int64(maxLikedIDsForFilter),
+		"the liked filter must not consider more likes than the cap allows")
+
+	// The likes were inserted in order, so the newest three are liked-plugin-2..4.
+	gotIDs := lo.Map(ps, func(p *plugin.VersionedPlugin, _ int) string { return p.Plugin().ID().String() })
+	assert.Equal(t, []string{"liked-plugin-4", "liked-plugin-3", "liked-plugin-2"}, gotIDs,
+		"truncation must keep the newest likes, not an arbitrary subset")
+}
+
+// TestPluginRepo_Init_CreatesSearchIndexes is a regression test for SCA-05: active, type,
+// tags, name, and createdAt had no supporting index, so the base "active: true" filter and
+// the default createdAt sort forced a collection scan on every search regardless of keyword.
+func TestPluginRepo_Init_CreatesSearchIndexes(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	cur, err := r.pluginClient().Client().Indexes().List(ctx)
+	assert.NoError(t, err)
+	var indexes []bson.M
+	assert.NoError(t, cur.All(ctx, &indexes))
+
+	indexedFields := map[string]bool{}
+	for _, idx := range indexes {
+		key, ok := idx["key"].(bson.M)
+		if !ok {
+			continue
+		}
+		for field := range key {
+			indexedFields[field] = true
+		}
+	}
+
+	for _, field := range []string{"active", "type", "tags", "name", "createdAt"} {
+		assert.True(t, indexedFields[field], "expected an index on %q", field)
+	}
+}
+
+func TestClampPageSize(t *testing.T) {
+	first := 5
+	oversized := 100000
+	zero := 0
+	negative := -1
+
+	got, err := clampPageSize(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, defaultPageSize, got)
+
+	got, err = clampPageSize(&zero)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, got)
+
+	_, err = clampPageSize(&negative)
+	assert.ErrorIs(t, err, interfaces.ErrInvalidPageSize)
+
+	got, err = clampPageSize(&first)
+	assert.NoError(t, err)
+	assert.Equal(t, 5, got)
+
+	got, err = clampPageSize(&oversized)
+	assert.NoError(t, err)
+	assert.Equal(t, maxPageSize, got)
+}
+
+func seedActivePlugins(t *testing.T, ctx context.Context, db *mongox.ClientCollection, uid id.UserID, count int) {
+	t.Helper()
+	docs := make([]any, count)
+	for i := 0; i < count; i++ {
+		docs[i] = bson.M{
+			"id":          fmt.Sprintf("test-plugin-%d", i),
+			"publisherId": uid.String(),
+			"active":      true,
+			"createdAt":   time.Now().Add(time.Duration(i) * time.Second),
+		}
+	}
+	_, err := db.Client().InsertMany(ctx, docs)
+	assert.NoError(t, err)
+}
+
+// TestPluginRepo_Search_CapsPageSize is a regression test for SCA-02: first/last flowed
+// straight into SetLimit with no maximum, and requesting neither at all left the query with
+// no limit clause whatsoever, returning the entire matching collection.
+func TestPluginRepo_Search_CapsPageSize(t *testing.T) {
+	ctx := context.Background()
+	db := mongotest.Connect(t)(t)
+	r := NewPlugin(mongox.NewClientWithDatabase(db)).(*pluginRepo)
+
+	uid := id.NewUserID()
+	seedActivePlugins(t, ctx, r.pluginClient(), uid, maxPageSize+20)
+
+	t.Run("oversized first is capped", func(t *testing.T) {
+		oversized := 100000
+		ps, _, err := r.Search(ctx, nil, &interfaces.SearchPluginParam{First: &oversized, Sort: "CREATEDAT_DESC"})
+		assert.NoError(t, err)
+		assert.LessOrEqual(t, len(ps), maxPageSize)
+	})
+
+	t.Run("no first or last still returns a bounded page, not the whole collection", func(t *testing.T) {
+		ps, pageInfo, err := r.Search(ctx, nil, &interfaces.SearchPluginParam{Sort: "CREATEDAT_DESC"})
+		assert.NoError(t, err)
+		assert.Equal(t, defaultPageSize, len(ps))
+		assert.True(t, pageInfo.HasNextPage, "a truncated default page must report that more results exist")
+	})
+
+	t.Run("first 0 returns an empty page", func(t *testing.T) {
+		zero := 0
+		ps, _, err := r.Search(ctx, nil, &interfaces.SearchPluginParam{First: &zero, Sort: "CREATEDAT_DESC"})
+		assert.NoError(t, err)
+		assert.Empty(t, ps)
+	})
+
+	t.Run("negative first or last is rejected", func(t *testing.T) {
+		negative := -5
+		_, _, err := r.Search(ctx, nil, &interfaces.SearchPluginParam{First: &negative, Sort: "CREATEDAT_DESC"})
+		assert.ErrorIs(t, err, interfaces.ErrInvalidPageSize)
+		_, _, err = r.Search(ctx, nil, &interfaces.SearchPluginParam{Last: &negative, Sort: "CREATEDAT_DESC"})
+		assert.ErrorIs(t, err, interfaces.ErrInvalidPageSize)
+	})
 }
