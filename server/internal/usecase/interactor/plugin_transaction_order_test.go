@@ -2,6 +2,7 @@ package interactor
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/reearth/reearth-marketplace/server/pkg/id"
 	"github.com/reearth/reearth-marketplace/server/pkg/plugin"
 	"github.com/reearth/reearth-marketplace/server/pkg/user"
+	"github.com/reearth/reearthx/rerror"
 	"github.com/reearth/reearthx/usecasex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +50,10 @@ func (r *orderTrackingPluginRepo) Create(_ context.Context, _ *plugin.VersionedP
 
 func (r *orderTrackingPluginRepo) FindByID(_ context.Context, _ plugin.ID, _ *id.UserID) (*plugin.Plugin, error) {
 	return r.pl, nil
+}
+
+func (r *orderTrackingPluginRepo) PublisherOf(_ context.Context, _ plugin.ID) (*id.UserID, error) {
+	return nil, rerror.ErrNotFound
 }
 
 func (r *orderTrackingPluginRepo) Save(_ context.Context, _ *plugin.Plugin) error {
@@ -108,6 +114,36 @@ func TestPlugin_Create_UploadsBeforeTransaction(t *testing.T) {
 	require.NotNil(t, createBegan)
 	assert.False(t, *uploadBegan, "UploadPlugin must run before the transaction opens")
 	assert.True(t, *createBegan, "Create must run inside the transaction")
+}
+
+type failingLookupPluginRepo struct {
+	orderTrackingPluginRepo
+}
+
+func (r *failingLookupPluginRepo) PublisherOf(_ context.Context, _ plugin.ID) (*id.UserID, error) {
+	return nil, errors.New("lookup failed")
+}
+
+func TestPlugin_Create_LookupErrorUploadsNothing(t *testing.T) {
+	publisher, err := user.New().NewID().Build()
+	require.NoError(t, err)
+
+	tx := &orderTrackingTransaction{}
+	uploadCalls := 0
+	p := &Plugin{
+		pluginRepo:  &failingLookupPluginRepo{orderTrackingPluginRepo{tx: tx}},
+		file:        &orderTrackingFileGateway{uploadCalledWith: func(bool) { uploadCalls++ }, tx: tx},
+		transaction: tx,
+	}
+
+	zipFile, err := os.Open("../../../pkg/plugin/pluginpack/testdata/test.zip")
+	require.NoError(t, err)
+	defer func() { _ = zipFile.Close() }()
+
+	_, err = p.Create(context.Background(), publisher, zipFile, false)
+	assert.EqualError(t, err, "lookup failed")
+	assert.Equal(t, 0, uploadCalls, "a failed publisher lookup must not upload anything")
+	assert.False(t, tx.began)
 }
 
 func TestPlugin_Update_UploadsImagesBeforeTransaction(t *testing.T) {
