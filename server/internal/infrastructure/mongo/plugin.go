@@ -81,9 +81,58 @@ func (r *pluginRepo) FindByVersion(ctx context.Context, id plugin.ID, version st
 		Build()
 }
 
+func (r *pluginRepo) PublisherOf(ctx context.Context, pid plugin.ID) (*id.UserID, error) {
+	var doc mongodoc.PluginDocument
+	err := r.pluginClient().Client().FindOne(ctx,
+		bson.M{"id": pid.String()},
+		options.FindOne().SetProjection(bson.M{"publisherId": 1}),
+	).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, rerror.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find plugin publisher: %w", err)
+	}
+	uid, err := id.UserIDFrom(doc.PublisherID)
+	if err != nil {
+		return nil, fmt.Errorf("parse plugin publisher: %w", err)
+	}
+	return &uid, nil
+}
+
 func (r *pluginRepo) SaveVersion(ctx context.Context, v *plugin.Version) error {
 	if err := r.pluginVersionClient().SaveOne(ctx, v.ID().String(), mongodoc.NewVersion(v)); err != nil {
 		return err
+	}
+	return nil
+}
+
+// IncrementDownloads bumps the version and plugin download counters with two
+// single-document $inc updates. They are deliberately not wrapped in a
+// transaction, since concurrent $inc on the same document inside transactions
+// raises WriteConflict. If the second update fails, the two totals can differ
+// by one. The version is updated first so a missing version fails before the
+// plugin counter changes.
+func (r *pluginRepo) IncrementDownloads(ctx context.Context, pid plugin.ID, vid plugin.VersionID) error {
+	res, err := r.pluginVersionClient().Client().UpdateOne(ctx,
+		bson.M{"id": vid.String()},
+		bson.M{"$inc": bson.M{"downloads": 1}},
+	)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return rerror.ErrNotFound
+	}
+	res, err = r.pluginClient().Client().UpdateOne(ctx,
+		bson.M{"id": pid.String()},
+		bson.M{"$inc": bson.M{"downloads": 1}},
+	)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return rerror.ErrNotFound
 	}
 	return nil
 }
