@@ -14,7 +14,7 @@ jobs:
         with:
           egress-policy: audit
       - name: checkout
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
       - name: Fetch base branch
@@ -54,7 +54,7 @@ jobs:
         with:
           egress-policy: audit
       - name: checkout
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
       - name: set up
         uses: actions/setup-go@v7.0.0
         with:
