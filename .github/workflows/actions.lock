@@ -18,7 +18,7 @@ workflows:
         - 'actions/create-github-app-token@v3.3.0'
         - 'docker/build-push-action@v6.19.2'
         - 'docker/login-action@v4.8.0'
-        - 'docker/setup-buildx-action@v3.12.0'
+        - 'docker/setup-buildx-action@v4.4.1'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'dsaltares/fetch-gh-release-asset@1.1.2'
         - 'step-security/harden-runner@v2.16.1'
@@ -32,7 +32,7 @@ workflows:
         - 'dawidd6/action-download-artifact@v8'
         - 'docker/build-push-action@v6.19.2'
         - 'docker/login-action@v4.8.0'
-        - 'docker/setup-buildx-action@v3.12.0'
+        - 'docker/setup-buildx-action@v4.4.1'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'dsaltares/fetch-gh-release-asset@1.1.2'
         - 'ncipollo/release-action@v1.21.0'
@@ -152,9 +152,9 @@ dependencies:
         commit: 'sha1-8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         owner_id: 5429470
         repo_id: 287743349
-    'docker/setup-buildx-action@v3.12.0':
-        ref: 'v3.12.0'
-        commit: 'sha1-8d2750c68a42422c14e847fe6c8ac0403b4cbd6f'
+    'docker/setup-buildx-action@v4.4.1':
+        ref: 'v4.4.1'
+        commit: 'sha1-f87e5991a6d7451dcb8d9637bfbc97413f497069'
         owner_id: 5429470
         repo_id: 288485773
     'docker/setup-qemu-action@v3.7.0':
