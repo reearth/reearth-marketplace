@@ -13,8 +13,10 @@ on:
         required: true
       GC_REGION:
         required: true
+# Fixed name: under workflow_call, github.workflow is the caller ("ci"),
+# so server and web deploys would share a group and cancel each other.
 concurrency:
-  group: ${{ github.workflow }}
+  group: deploy-web-nightly
   cancel-in-progress: true
 jobs:
   deploy_test:
