@@ -17,7 +17,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.3.0'
         - 'docker/build-push-action@v6.19.2'
-        - 'docker/login-action@v3.7.0'
+        - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'dsaltares/fetch-gh-release-asset@1.1.2'
@@ -31,7 +31,7 @@ workflows:
         - 'actions/upload-artifact@v4.6.2'
         - 'dawidd6/action-download-artifact@v8'
         - 'docker/build-push-action@v6.19.2'
-        - 'docker/login-action@v3.7.0'
+        - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v3.12.0'
         - 'docker/setup-qemu-action@v3.7.0'
         - 'dsaltares/fetch-gh-release-asset@1.1.2'
@@ -147,9 +147,9 @@ dependencies:
         commit: 'sha1-10e90e3645eae34f1e60eeb005ba3a3d33f178e8'
         owner_id: 5429470
         repo_id: 241092383
-    'docker/login-action@v3.7.0':
-        ref: 'v3.7.0'
-        commit: 'sha1-c94ce9fb468520275223c153574b00df6fe4bcc9'
+    'docker/login-action@v4.8.0':
+        ref: 'v4.8.0'
+        commit: 'sha1-8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         owner_id: 5429470
         repo_id: 287743349
     'docker/setup-buildx-action@v3.12.0':
