@@ -41,7 +41,7 @@ jobs:
         with:
           egress-policy: audit
       - name: Checkout
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
       - uses: actions/create-github-app-token@v3.3.0
         id: app-token
         with:
