@@ -1,6 +1,6 @@
 module github.com/reearth/reearth-marketplace/server
 
-go 1.27.2
+go 1.27.4
 
 replace github.com/99designs/gqlgen => github.com/99designs/gqlgen v0.17.73
 
