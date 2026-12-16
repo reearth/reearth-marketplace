@@ -15,6 +15,75 @@
       "matchUpdateTypes": ["major"],
       "groupName": "{{depName}} (major)",
       "groupSlug": "{{depNameSanitized}}-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "{{depName}} (major)",
+      "groupSlug": "{{depNameSanitized}}-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["@storybook/**", "storybook", "storybook-*"],
+      "groupName": "Storybook (major)",
+      "groupSlug": "storybook-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["@graphql-codegen/**"],
+      "groupName": "graphql-codegen (major)",
+      "groupSlug": "graphql-codegen-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["antd", "@ant-design/**"],
+      "groupName": "antd (major)",
+      "groupSlug": "antd-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["@apollo/**", "apollo-upload-client", "@types/apollo-upload-client", "graphql"],
+      "groupName": "Apollo (major)",
+      "groupSlug": "apollo-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["@testing-library/**"],
+      "groupName": "testing-library (major)",
+      "groupSlug": "testing-library-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["eslint", "eslint-*", "@eslint/**", "@typescript-eslint/**"],
+      "groupName": "ESLint (major)",
+      "groupSlug": "eslint-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
+      "groupName": "React (major)",
+      "groupSlug": "react-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["vite", "vite-plugin-*", "@vitejs/**", "vitest", "@vitest/**", "@rollup/**", "rollup-plugin-*"],
+      "groupName": "Vite and Vitest (major)",
+      "groupSlug": "vite-major"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["i18next", "i18next-*", "react-i18next"],
+      "groupName": "i18next (major)",
+      "groupSlug": "i18next-major"
     }
   ]
 }

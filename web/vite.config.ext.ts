@@ -13,6 +13,11 @@ import cssInjectedByJsPlugin from "vite-plugin-css-injected-by-js";
 // https://vitejs.dev/config/
 export default defineConfig({
   envPrefix: "REEARTH_MARKETPLACE_",
+  // Library mode leaves process.env.NODE_ENV in the bundle, and browsers have no
+  // `process`, so loading the extension in Re:Earth throws. Replace it at build time.
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+  },
   css: {
     preprocessorOptions: {
       less: {
