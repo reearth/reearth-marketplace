@@ -116,7 +116,10 @@ func NewFsIterator(afs afero.Fs) (*FsIterator, error) {
 	var files []string
 	var size int64
 
-	if err := afero.Walk(afs, "", func(path string, info fs.FileInfo, err error) error {
+	if err := afero.Walk(afs, ".", func(path string, info fs.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
 		if info.IsDir() {
 			return nil
 		}
