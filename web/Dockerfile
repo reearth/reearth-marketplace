@@ -1,13 +1,18 @@
 FROM node:24.22.3-slim AS node
 WORKDIR /work
 
-RUN --mount=type=bind,source=package.json,target=package.json,rw \
-    --mount=type=bind,source=yarn.lock,target=yarn.lock,rw \
-    --mount=type=cache,target=/root/.yarn,sharing=locked \
-    yarn install
+# package.json pins Yarn 4 via "packageManager"; corepack provides it.
+RUN corepack enable
 
 RUN --mount=type=bind,source=package.json,target=package.json \
     --mount=type=bind,source=yarn.lock,target=yarn.lock \
+    --mount=type=bind,source=.yarnrc.yml,target=.yarnrc.yml \
+    --mount=type=cache,target=/root/.yarn,sharing=locked \
+    yarn install --immutable
+
+RUN --mount=type=bind,source=package.json,target=package.json \
+    --mount=type=bind,source=yarn.lock,target=yarn.lock \
+    --mount=type=bind,source=.yarnrc.yml,target=.yarnrc.yml \
     --mount=type=bind,source=index.html,target=index.html \
     --mount=type=bind,source=tsconfig.json,target=tsconfig.json \
     --mount=type=bind,source=tsconfig.node.json,target=tsconfig.node.json \

@@ -12,3 +12,4 @@
 !vite.config.ts
 !vite.config.ext.ts
 !yarn.lock
+!.yarnrc.yml
